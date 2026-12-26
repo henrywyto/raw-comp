@@ -18,7 +18,9 @@ Shrinks Canon CR3 raw files in two ways. Tuned for the EOS R10; other CR3 camera
   the colour mosaic, white balance, lens and shooting data are kept, so you edit it as a raw.
 - Edits saved by RapidRAW next to the CR3 (`.rrdata` files) are copied for the DNG.
 - `--exact` keeps every raw value unchanged and still opens directly. It saved 20% on average.
-- Dropped: the masked sensor border, the full-size camera JPEG, the hidden second raw and Canon's private maker notes.
+- Dropped: the masked sensor border, the full-size camera JPEG and the hidden second raw.
+- Metadata is kept: shooting data, lens, dates, GPS, star rating, copyright, and Canon's maker
+  notes (focus points, Picture Style and so on), which ExifTool can read from the DNG.
 - If the camera used Auto Lighting Optimizer or Highlight Tone Priority, the DNG carries a
   brightness value that matches RapidRAW's default settings. If you changed RapidRAW's baseline
   exposure, such photos can open slightly brighter or darker than the CR3 did.

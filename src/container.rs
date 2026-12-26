@@ -112,3 +112,13 @@ fn track(d: &[u8], a: usize, b: usize, out: &mut Vec<Region>) -> Option<()> {
     }
     Some(())
 }
+
+/// Canon's maker notes: the CMT3 box, a small TIFF file of its own.
+pub fn maker_notes(d: &[u8]) -> Option<&[u8]> {
+    let moov = child(d, (0, d.len()), b"moov")?;
+    boxes(d, moov.0, moov.1).into_iter().filter(|b| &b.0 == b"uuid").find_map(|(_, a, b)| {
+        let (s, e) = child(d, (a + 16, b), b"CMT3")?;
+        let n = d.get(s..e)?;
+        n.starts_with(b"II*\0\x08\0\0\0").then_some(n)
+    })
+}

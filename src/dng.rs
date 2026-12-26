@@ -1,13 +1,13 @@
 //! Compact lossy DNG: rounds raw values by a fixed fraction of the sensor noise measured
 //! in the photo itself, then stores them as ordinary linear raw data (lossless JPEG XL).
-use crate::{archive::Res, container::{regions, Kind}};
+use crate::{archive::Res, container::{maker_notes, regions, Kind}};
 use rawler::{
     decoders::{RawDecodeParams, WellKnownIFD},
     dng::{writer::DngWriter, CompressionParams, CropMode, DngCompression, DngPhotometricConversion, JxlParams, DNG_VERSION_V1_7_1},
-    formats::tiff::SRational,
+    formats::tiff::{SRational, Value},
     rawimage::RawPhotometricInterpretation,
     rawsource::RawSource,
-    tags::{ExifTag, TiffCommonTag},
+    tags::{DngTag, ExifTag, TiffCommonTag},
     RawImage, RawImageData,
 };
 use std::io::Cursor;
@@ -220,12 +220,31 @@ pub fn convert(d: &[u8], step: f64) -> Res<(Vec<u8>, Report)> {
     dng.load_metadata(&meta).map_err(&we)?;
     if let Some(o) = raw.orientation { dng.root_ifd_mut().add_tag(ExifTag::Orientation, o.to_u16()); }
     if let Some(i) = dec.ifd(&src, &par, WellKnownIFD::VirtualDngRootTags).ok().flatten() { dng.root_ifd_mut().copy(i.value_iter()); }
+    // small standard tags that the metadata model does not carry
+    if let Some(i) = dec.ifd(&src, &par, WellKnownIFD::Exif).ok().flatten() {
+        const KEEP: [u16; 5] = [0xa20e, 0xa20f, 0xa210, 0xa401, 0x9286]; // focal plane, rendering, comment
+        dng.exif_ifd_mut().copy(i.value_iter().filter(|(t, _)| KEEP.contains(t)));
+    }
+    if let Some(n) = maker_notes(d) { dng.root_ifd_mut().add_value(DngTag::DNGPrivateData, Value::Byte(private_data(n))); }
     if let Some(x) = dec.xpacket(&src, &par).ok().flatten() { dng.xpacket(&x).map_err(&we)?; }
     dng.root_ifd_mut().add_tag(TiffCommonTag::Software, "cr3pack");
     dng.close().map_err(&we)?;
     let out = buf.into_inner();
-    check(&out, &raw, &q)?;
+    check(&out, &raw, &q, maker_notes(d))?;
     Ok((out, rep))
+}
+
+/// Adobe's wrapper for maker notes in a DNG. It records where the notes used to start, so
+/// readers such as ExifTool can still follow the offsets inside them.
+fn private_data(cmt3: &[u8]) -> Vec<u8> {
+    let used = cmt3.len() - 8; // without the box's own TIFF header
+    let mut o = b"Adobe\0MakN".to_vec();
+    o.extend((used as u32 + 6).to_be_bytes());
+    o.extend(b"II");
+    o.extend(8u32.to_be_bytes());
+    o.extend(&cmt3[8..]);
+    if o.len() % 2 == 1 { o.push(0); }
+    o
 }
 
 /// Drops the masked border around the picture; its black level is stored as a number.
@@ -260,7 +279,7 @@ fn lighter(i: &image::DynamicImage) -> Option<Vec<u8>> {
 }
 
 /// Read the finished DNG back and compare everything an editor relies on.
-fn check(out: &[u8], raw: &RawImage, q: &[u16]) -> Res<()> {
+fn check(out: &[u8], raw: &RawImage, q: &[u16], notes: Option<&[u8]>) -> Res<()> {
     let src = RawSource::new_from_slice(out);
     let dec = rawler::get_decoder(&src).map_err(err("self-check"))?;
     let r = dec.raw_image(&src, &RawDecodeParams::default(), false).map_err(err("self-check"))?;
@@ -269,6 +288,14 @@ fn check(out: &[u8], raw: &RawImage, q: &[u16]) -> Res<()> {
     let same = ints(&r)? == q && (r.width, r.height) == (raw.width, raw.height) && r.crop_area == raw.crop_area && r.active_area.is_none_or(|a| (a.p.x, a.p.y, a.d.w, a.d.h) == (0, 0, r.width, r.height) || r.active_area == raw.active_area)
         && r.camera.cfa == raw.camera.cfa
         && r.whitelevel.0 == raw.whitelevel.0 && r.orientation.unwrap_or(rawler::Orientation::Normal) == raw.orientation.unwrap_or(rawler::Orientation::Normal);
+    if let Some(n) = notes {
+        let root = dec.ifd(&src, &RawDecodeParams::default(), WellKnownIFD::Root).map_err(err("self-check"))?;
+        let kept = root.as_ref().and_then(|i| i.get_entry(DngTag::DNGPrivateData)).map(|e| match &e.value {
+            Value::Byte(b) | Value::Undefined(b) => b.get(20..20 + n.len() - 8) == Some(&n[8..]),
+            _ => false,
+        });
+        if kept != Some(true) { return Err("self-check of the maker notes failed, nothing written".into()); }
+    }
     if !same || !close { return Err("self-check failed, nothing written".into()); }
     Ok(())
 }
