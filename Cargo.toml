@@ -1,11 +1,27 @@
 [package]
 name = "cr3pack"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 license = "AGPL-3.0-only"
 description = "Archival recompressor for Canon CR3 raw files with byte-exact restore"
 
+[features]
+# the desktop app; leave it out for servers and NAS boxes
+app = ["dep:eframe", "dep:rfd", "dep:open"]
+
+[[bin]]
+name = "cr3pack"
+path = "src/main.rs"
+
+[[bin]]
+name = "cr3pack-app"
+path = "src/bin/app.rs"
+required-features = ["app"]
+
 [dependencies]
+eframe = { version = "0.38", optional = true, features = ["persistence"] }
+rfd = { version = "0.18", optional = true }
+open = { version = "5", optional = true }
 lepton_jpeg = "=0.5.9"
 brotli = "8"
 sha2 = "0.10"

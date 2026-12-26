@@ -9,6 +9,19 @@ Shrinks Canon CR3 raw files in two ways. Tuned for the EOS R10; other CR3 camera
 | Opens in RapidRAW | no, unpack first | yes, version 1.7.2 or later |
 | Can the CR3 be rebuilt? | yes | no |
 
+## The app
+
+Start `cr3pack-app` (on a Mac, `cr3pack.app`), drop in a folder and press the yellow button.
+
+- Click photos to leave them out. Hold Shift to change a whole run of them.
+- The bar under each photo is its original size. The yellow part is what is left.
+- **Restore** unpacks or checks archives made with the CR3 archive format.
+- **Copy as a command** gives you the same job for the command line.
+- Your originals are never changed or deleted.
+
+The app and the command line run the same code and write identical files. A NAS without a
+screen only needs `cr3pack`.
+
 ## Compact DNG for RapidRAW
 
     cr3pack dng PHOTOS -o SMALL              recommended setting
@@ -41,7 +54,7 @@ and unpack it.
 | Linux, or Intel/AMD NAS | `cr3pack-linux-x86_64.tar.gz` |
 | ARM NAS (64-bit) | `cr3pack-linux-arm64.tar.gz` |
 
-The Mac builds are not signed by Apple, so macOS may ask you to allow the program in
+Each download holds the app and the command line tool. The Mac builds are not signed by Apple, so macOS may ask you to allow the program in
 Privacy & Security. Try one photo first and compare the restored file with the original.
 
 ## Lossless archive
@@ -102,15 +115,17 @@ Archives made by version 0.2 can still be unpacked. The archive layout is descri
 
 ## Build from source
 
-Install the current stable Rust, then run `cargo build --release`. `cargo test --release` needs no photos.
+Install the current stable Rust, then run `cargo build --release`. Add `--features app` for the app. `cargo test --release` needs no photos.
 
 ## Making a release
 
 1. Change `version` in `Cargo.toml`, run `cargo build` to update `Cargo.lock`, and commit both.
 2. Tag that commit and push the tag:
 
-       git tag v0.3.0
-       git push origin v0.3.0
+       git tag v0.4.0
+       git push origin v0.4.0
+
+Or use the GitHub website: Releases, Draft a new release, type the new tag, choose `main`, Publish.
 
 The workflow in `.github/workflows/release.yml` tests and builds every platform, then publishes
 the downloads with checksums. It stops if the tag and `Cargo.toml` disagree.
@@ -121,4 +136,5 @@ AGPL-3.0, because the JPEG XL encoder (`jxl-encoder` by Imazen, based on libjxl)
 DNG reading and writing: `rawler` from dnglab (LGPL-2.1), the library RapidRAW uses. The copy in
 `vendor/rawler` has small changes, marked "CHANGED for cr3pack". The CRX coding in `src/crx.rs`
 follows LibRaw's decoder by Alexey Danilchenko (LGPL-2.1) and Laurent Clévy's CR3 format notes.
+The app uses egui (MIT or Apache-2.0) and the Barlow typeface (OFL).
 Test photos: raw.pixls.us and public GitHub repositories.

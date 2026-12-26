@@ -43,11 +43,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: linux-x86_64, os: ubuntu-latest, target: x86_64-unknown-linux-musl }
-          - { name: linux-arm64, os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
-          - { name: windows-x86_64, os: windows-latest, target: x86_64-pc-windows-msvc }
-          - { name: mac-apple-silicon, os: macos-latest, target: aarch64-apple-darwin }
-          - { name: mac-intel, os: macos-15-intel, target: x86_64-apple-darwin }
+          - { name: linux-x86_64, os: ubuntu-22.04, target: x86_64-unknown-linux-musl, app: x86_64-unknown-linux-gnu }
+          - { name: linux-arm64, os: ubuntu-22.04-arm, target: aarch64-unknown-linux-musl, app: aarch64-unknown-linux-gnu }
+          - { name: windows-x86_64, os: windows-latest, target: x86_64-pc-windows-msvc, app: x86_64-pc-windows-msvc }
+          - { name: mac-apple-silicon, os: macos-latest, target: aarch64-apple-darwin, app: aarch64-apple-darwin }
+          - { name: mac-intel, os: macos-15-intel, target: x86_64-apple-darwin, app: x86_64-apple-darwin }
     defaults:
       run:
         shell: bash
@@ -58,13 +58,18 @@ jobs:
         run: |
           rustup update stable --no-self-update
           rustup default stable
-          rustup target add ${{ matrix.target }}
+          rustup target add ${{ matrix.target }} ${{ matrix.app }}
 
       - name: Test
-        run: cargo test --release --locked --target ${{ matrix.target }}
+        run: cargo test --release --locked --lib --target ${{ matrix.target }}
 
-      - name: Build
-        run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Build the command line tool
+        run: cargo build --release --locked --bin cr3pack --target ${{ matrix.target }}
+
+      # The app needs the system's graphics libraries, so on Linux it cannot be a static
+      # musl program like the command line tool.
+      - name: Build the desktop app
+        run: cargo build --release --locked --features app --bin cr3pack-app --target ${{ matrix.app }}
 
       - name: Package
         run: |
@@ -73,15 +78,30 @@ jobs:
           cp README.md LICENSE "$dir/"
           cp -r licenses "$dir/"
           bin="target/${{ matrix.target }}/release/cr3pack"
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            cp "$bin.exe" "$dir/"
-            "$dir/cr3pack.exe" --help
-            7z a "$dir.zip" "$dir"
-          else
-            cp "$bin" "$dir/"
-            "$dir/cr3pack" --help
-            tar -czf "$dir.tar.gz" "$dir"
-          fi
+          app="target/${{ matrix.app }}/release/cr3pack-app"
+          case "$RUNNER_OS" in
+            Windows)
+              cp "$bin.exe" "$app.exe" "$dir/"
+              "$dir/cr3pack.exe" --help
+              7z a "$dir.zip" "$dir"
+              ;;
+            macOS)
+              cp "$bin" "$dir/"
+              version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+              bundle="$dir/cr3pack.app/Contents"
+              mkdir -p "$bundle/MacOS"
+              cp "$app" "$bundle/MacOS/"
+              sed "s/VERSION/$version/g" assets/Info.plist > "$bundle/Info.plist"
+              codesign --force --sign - "$dir/cr3pack.app"
+              "$dir/cr3pack" --help
+              tar -czf "$dir.tar.gz" "$dir"
+              ;;
+            *)
+              cp "$bin" "$app" "$dir/"
+              "$dir/cr3pack" --help
+              tar -czf "$dir.tar.gz" "$dir"
+              ;;
+          esac
 
       - uses: actions/upload-artifact@v7
         with:
@@ -112,4 +132,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --generate-notes --title "cr3pack $GITHUB_REF_NAME"
+        run: |
+          # A release drafted on the GitHub website already exists; add the files to it.
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --generate-notes --title "cr3pack $GITHUB_REF_NAME"
+          fi
