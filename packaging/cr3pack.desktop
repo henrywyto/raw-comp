@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=cr3pack
+GenericName=Raw photo compressor
+Comment=Make Canon CR3 photos smaller
+Exec=cr3pack-app %F
+Icon=cr3pack
+Terminal=false
+Categories=Graphics;Photography;
+Keywords=raw;cr3;dng;canon;compress;
+StartupWMClass=cr3pack

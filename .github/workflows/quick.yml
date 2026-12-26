@@ -1,0 +1,40 @@
+name: Quick installer test
+on: { push: { branches: [installers] } }
+jobs:
+  t:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-x86_64, os: ubuntu-22.04 }
+          - { name: linux-arm64, os: ubuntu-22.04-arm }
+          - { name: windows-x86_64, os: windows-latest }
+          - { name: mac-apple-silicon, os: macos-latest }
+          - { name: mac-intel, os: macos-15-intel }
+    runs-on: ${{ matrix.os }}
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v7
+      - name: Package
+        run: |
+          dir="cr3pack-${{ matrix.name }}"
+          u=https://github.com/henrywyto/raw-comp/releases/download/v0.4.0
+          if [ "$RUNNER_OS" = Windows ]; then curl -sSfLO $u/$dir.zip; 7z x $dir.zip; else curl -sSfL $u/$dir.tar.gz | tar xz; fi
+          rm -f cr3pack-*.zip
+          case "$RUNNER_OS" in
+            Windows)
+              choco install innosetup -y --no-progress
+              MSYS2_ARG_CONV_EXCL='*' "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" /Q "/DVersion=0.4.0" "/DSource=..\\$dir" "/DOut=$dir-setup" 'packaging\windows.iss' ;;
+            macOS) mv "$dir/cr3pack.app/Contents/MacOS/cr3pack-app" "$dir/"; packaging/dmg.sh "$dir" 0.4.0 "$dir.dmg" ;;
+            *) sudo apt-get update -q; sudo apt-get install -yq rpm; packaging/rpm.sh "$dir" 0.4.0 "cr3pack-fedora-test.rpm" ;;
+          esac
+      - name: Install and open it
+        run: |
+          case "$RUNNER_OS" in
+            Windows) pwsh packaging/test-windows.ps1 ./cr3pack-windows-x86_64-setup.exe ;;
+            macOS) packaging/test-mac.sh cr3pack-*.dmg ;;
+            *) packaging/test-fedora.sh cr3pack-fedora-*.rpm ;;
+          esac
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: "screen-${{ matrix.name }}", path: screen.png }

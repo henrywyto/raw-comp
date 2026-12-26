@@ -5,6 +5,7 @@
   <key>CFBundleName</key><string>cr3pack</string>
   <key>CFBundleIdentifier</key><string>io.github.henrywyto.cr3pack</string>
   <key>CFBundleExecutable</key><string>cr3pack-app</string>
+  <key>CFBundleIconFile</key><string>icon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>VERSION</string>
   <key>CFBundleVersion</key><string>VERSION</string>

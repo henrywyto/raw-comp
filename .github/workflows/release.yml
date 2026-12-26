@@ -96,35 +96,52 @@ jobs:
           cp -r licenses "$dir/"
           bin="target/${{ matrix.target }}/release/cr3pack"
           app="target/${{ matrix.app }}/release/cr3pack-app"
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           case "$RUNNER_OS" in
             Windows)
               cp "$bin.exe" "$app.exe" "$dir/"
               "$dir/cr3pack.exe" --help
               7z a "$dir.zip" "$dir"
+              choco install innosetup -y --no-progress
+              MSYS2_ARG_CONV_EXCL='*' "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" /Q "/DVersion=$version" "/DSource=..\\$dir" "/DOut=$dir-setup" 'packaging\windows.iss'
               ;;
             macOS)
-              cp "$bin" "$dir/"
-              version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-              bundle="$dir/cr3pack.app/Contents"
-              mkdir -p "$bundle/MacOS"
-              cp "$app" "$bundle/MacOS/"
-              sed "s/VERSION/$version/g" assets/Info.plist > "$bundle/Info.plist"
-              codesign --force --sign - "$dir/cr3pack.app"
-              "$dir/cr3pack" --help
-              tar -czf "$dir.tar.gz" "$dir"
+              cp "$bin" "$app" "$dir/"
+              packaging/dmg.sh "$dir" "$version" "$dir.dmg"
               ;;
             *)
               cp "$bin" "$app" "$dir/"
               "$dir/cr3pack" --help
               tar -czf "$dir.tar.gz" "$dir"
+              sudo apt-get update -q
+              sudo apt-get install -yq rpm
+              packaging/rpm.sh "$dir" "$version" "cr3pack-fedora-${{ matrix.name == 'linux-arm64' && 'arm64' || 'x86_64' }}.rpm"
               ;;
           esac
+
+      - name: Install and open it
+        run: |
+          case "$RUNNER_OS" in
+            Windows) pwsh packaging/test-windows.ps1 ./cr3pack-windows-x86_64-setup.exe ;;
+            macOS) packaging/test-mac.sh cr3pack-*.dmg ;;
+            *) packaging/test-fedora.sh cr3pack-fedora-*.rpm ;;
+          esac
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: screen-${{ matrix.name }}
+          path: screen.png
+          if-no-files-found: ignore
 
       - uses: actions/upload-artifact@v7
         with:
           name: cr3pack-${{ matrix.name }}
           path: |
             cr3pack-*.zip
+            cr3pack-*.exe
+            cr3pack-*.dmg
+            cr3pack-*.rpm
             cr3pack-*.tar.gz
           if-no-files-found: error
 
@@ -140,6 +157,7 @@ jobs:
 
       - uses: actions/download-artifact@v8
         with:
+          pattern: cr3pack-*
           path: dist
           merge-multiple: true
 

@@ -786,24 +786,9 @@ impl eframe::App for App {
     }
 }
 
-/// A pale tile with a tall bar and a short one: before and after
 fn icon() -> egui::IconData {
-    let n = 128i32;
-    let mut rgba = vec![0u8; (n * n * 4) as usize];
-    let inside = |x: i32, y: i32, l: i32, t: i32, r: i32, b: i32, q: i32| {
-        let (dx, dy) = ((l + q - x).max(x - (r - q)).max(0), (t + q - y).max(y - (b - q)).max(0));
-        dx * dx + dy * dy <= q * q
-    };
-    for y in 0..n {
-        for x in 0..n {
-            let c = if !inside(x, y, 4, 4, 123, 123, 28) { continue }
-                else if inside(x, y, 34, 28, 56, 99, 11) { Color32::from_rgb(0xc3, 0xcb, 0xc7) }
-                else if inside(x, y, 71, 73, 93, 99, 11) { Color32::from_rgb(0x0b, 0x6b, 0x50) }
-                else { Color32::WHITE };
-            rgba[((y * n + x) * 4) as usize..][..4].copy_from_slice(&c.to_array());
-        }
-    }
-    egui::IconData { rgba, width: n as u32, height: n as u32 }
+    let i = image::load_from_memory(include_bytes!("../../assets/icon.png")).map(|i| i.into_rgba8()).unwrap_or_default();
+    egui::IconData { width: i.width(), height: i.height(), rgba: i.into_raw() }
 }
 
 fn main() -> eframe::Result {

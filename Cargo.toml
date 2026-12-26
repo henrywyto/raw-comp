@@ -1,6 +1,6 @@
 [package]
 name = "cr3pack"
-version = "0.4.0"
+version = "0.4.1"
 edition = "2021"
 license = "AGPL-3.0-only"
 description = "Archival recompressor for Canon CR3 raw files with byte-exact restore"
@@ -27,7 +27,7 @@ brotli = "8"
 sha2 = "0.10"
 rayon = "1"
 rawler = { path = "vendor/rawler" }
-image = { version = "0.25", default-features = false, features = ["jpeg"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 
 [profile.release]
 opt-level = 3
