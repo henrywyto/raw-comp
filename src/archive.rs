@@ -3,11 +3,11 @@
 //!   u32 segment count | per segment: u8 kind, u64 offset, u64 length, u64 packed length
 //!   u64 packed size of "everything else" (Brotli) | that data | segment payloads
 //!   32 bytes SHA-256 of all of the above
-use crate::{coder::*, container::*, crx, model, small};
+use crate::{coder::*, container::*, crx, lattice::{self, Plan}, model, small};
 use sha2::{Digest, Sha256};
 use std::sync::{atomic::{AtomicUsize, Ordering}, Mutex};
 
-const MAGIC: &[u8; 5] = b"CR3P\x01";
+const MAGIC: &[u8; 5] = b"CR3P\x02"; // version 1 archives can still be read
 const STRIP: usize = 512;
 const ORDER: [usize; 4] = [1, 2, 0, 3]; // greens first, then red and blue
 pub type Res<T> = Result<T, String>;
@@ -119,10 +119,30 @@ struct Job<'a> {
     lo: i32,
     hi: i32,
     data: &'a [u8],
+    plans: Vec<Plan>,
+}
+
+/// Encoder: looks for the sensor's step structure in one plane, strip by strip.
+fn columns(p: &[i32], w: usize, h: usize, hi: i32) -> Vec<Option<(i32, lattice::Table)>> {
+    let none = vec![None; h.div_ceil(STRIP)];
+    if w < 200 || h < 400 { return none; }
+    // black level: the masked left border, else the darkest values
+    let mut m: Vec<i32> = (100..h - 100).step_by(3).flat_map(|y| (10..50).map(move |x| p[y * w + x])).collect();
+    m.sort_unstable();
+    let base = m[m.len() / 2];
+    let Some(g0) = lattice::detect(p, w, h, base) else { return none };
+    let mut near: Option<Vec<f32>> = None;
+    (0..none.len()).map(|s| {
+        let sh = STRIP.min(h - s * STRIP);
+        let (t, sharp) = lattice::fit(&p[s * STRIP * w..][..sh * w], w, sh, base, hi, g0, near.as_deref());
+        if sharp < lattice::MIN_COH || !lattice::sane(&t) { return None; }
+        near = Some(lattice::gains(&t));
+        Some((base, t))
+    }).collect()
 }
 
 /// Shared by both directions so the traversal cannot differ.
-fn walk(c: &Ctx, im: &crx::Image, planes: &mut Planes, mut src: Option<Rd>) -> Res<Vec<u8>> {
+fn walk(c: &Ctx, ver: u8, im: &crx::Image, planes: &mut Planes, mut src: Option<Rd>) -> Res<Vec<u8>> {
     let mut out = vec![];
     let nb = 3 * im.levels + 1;
     for stage in stages(im) {
@@ -153,6 +173,24 @@ fn walk(c: &Ctx, im: &crx::Image, planes: &mut Planes, mut src: Option<Rd>) -> R
                 return Err("value range out of bounds".into());
             }
             let n = h.div_ceil(STRIP);
+            // version 2: every plane of a lossless raw may carry a sensor column table
+            let steps = ver >= 2 && im.levels == 0;
+            let mut tabs: Vec<Vec<Option<(i32, lattice::Table)>>> = vec![vec![None; n]; g.len()];
+            if steps {
+                if let Some(r) = &mut src {
+                    let l = r.u32()?;
+                    let mut d = Dec::new(r.take(l)?);
+                    for t in &mut tabs { lattice::tables(&mut d, w, t); }
+                    if tabs.iter().flatten().flatten().any(|t| !lattice::sane(&t.1)) { return Err("bad column table".into()); }
+                } else {
+                    tabs = parallel(c.threads, t.iter().collect(), |p: &Vec<i32>| columns(p, w, h, hi));
+                    let mut e = Enc::new();
+                    for t in &mut tabs { lattice::tables(&mut e, w, t); }
+                    let e = e.finish();
+                    p32(&mut out, e.len());
+                    out.extend(e);
+                }
+            }
             let mut its: Vec<_> = t.iter_mut().map(|v| v.chunks_mut(STRIP * w)).collect();
             for s in 0..n {
                 let sh = STRIP.min(h - s * STRIP);
@@ -160,6 +198,7 @@ fn walk(c: &Ctx, im: &crx::Image, planes: &mut Planes, mut src: Option<Rd>) -> R
                     planes: its.iter_mut().map(|i| i.next().unwrap()).collect(),
                     side: maps[gi].as_ref().map(|m| m.iter().map(|m| &m[s * STRIP * w..][..sh * w]).collect()),
                     w, h: sh, lo, hi, data: &[],
+                    plans: if !steps { vec![] } else { tabs.iter_mut().map(|t| match t[s].take() { Some((b, t)) => Plan::Steps(lattice::Plane::new(b, &t)), None => Plan::Plain }).collect() },
                 });
             }
         }
@@ -177,11 +216,11 @@ fn walk(c: &Ctx, im: &crx::Image, planes: &mut Planes, mut src: Option<Rd>) -> R
                 vec![]
             } else if dec {
                 let mut d = Dec::new(j.data);
-                model::run(&mut d, &c.gauss, &mut j.planes, side, j.w, j.h, j.lo, j.hi);
+                model::run(&mut d, &c.gauss, &mut j.planes, side, &mut j.plans, j.w, j.h, j.lo, j.hi);
                 vec![]
             } else {
                 let mut e = Enc::new();
-                model::run(&mut e, &c.gauss, &mut j.planes, side, j.w, j.h, j.lo, j.hi);
+                model::run(&mut e, &c.gauss, &mut j.planes, side, &mut j.plans, j.w, j.h, j.lo, j.hi);
                 e.finish()
             }
         });
@@ -259,7 +298,7 @@ pub fn pack(c: &Ctx, d: &[u8]) -> Res<(Vec<u8>, Report)> {
                 kind = 3;
             }
         }
-        let body = match body { Some(b) => b, None => walk(c, im, p, None)? };
+        let body = match body { Some(b) => b, None => walk(c, MAGIC[4], im, p, None)? };
         o.extend(body);
         if is_size(im, small::FULL) && full.is_none() { full = Some(i); }
         let r = if im.w * im.h > 1_500_000 { &mut rep.raw } else { &mut rep.small };
@@ -300,7 +339,8 @@ pub fn pack(c: &Ctx, d: &[u8]) -> Res<(Vec<u8>, Report)> {
 /// Restores the original bytes; succeeds only if their SHA-256 matches the stored one.
 pub fn unpack(c: &Ctx, a: &[u8]) -> Res<Vec<u8>> {
     if a.len() < 90 || &a[..4] != b"CR3P" { return Err("not a cr3pack archive".into()); }
-    if a[4] != MAGIC[4] { return Err("made by a newer version of cr3pack".into()); }
+    let ver = a[4];
+    if ver == 0 || ver > MAGIC[4] { return Err("made by a newer version of cr3pack".into()); }
     let (body, sum) = a.split_at(a.len() - 32);
     if Sha256::digest(body)[..] != *sum { return Err("archive checksum mismatch: the file is damaged".into()); }
     let mut r = Rd(&body[5..]);
@@ -359,7 +399,7 @@ pub fn unpack(c: &Ctx, a: &[u8]) -> Res<Vec<u8>> {
             if !is_size(&im, small::SMALL) { return Err("bad small raw".into()); }
             small::run(&mut Dec::new(b.0), &views(f), &mut planes.iter_mut().map(|v| &mut v[..]).collect::<Vec<_>>());
         } else {
-            walk(c, &im, &mut planes, Some(b))?;
+            walk(c, ver, &im, &mut planes, Some(b))?;
         }
         let jobs: Vec<_> = im.bands.iter().zip(planes.iter_mut()).collect();
         let enc = parallel(c.threads, jobs, |(b, v)| crx::encode(v, b.w, b.h, b.median, b.len));
@@ -374,6 +414,6 @@ pub fn unpack(c: &Ctx, a: &[u8]) -> Res<Vec<u8>> {
 }
 
 pub fn original_info(a: &[u8]) -> Option<(usize, String)> {
-    if a.len() < 90 || &a[..5] != MAGIC { return None; }
+    if a.len() < 90 || &a[..4] != b"CR3P" { return None; }
     Some((u64::from_le_bytes(a[5..13].try_into().ok()?) as usize, a[13..45].iter().map(|b| format!("{b:02x}")).collect()))
 }

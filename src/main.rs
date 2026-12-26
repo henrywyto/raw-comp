@@ -4,6 +4,7 @@ mod container;
 mod crx;
 mod dng;
 mod kernel;
+mod lattice;
 mod model;
 mod small;
 #[cfg(test)]
@@ -18,11 +19,12 @@ const HELP: &str = "cr3pack - shrink Canon CR3 raw files, with byte-for-byte res
   cr3pack pack    <files or folders> [-o OUTDIR]   IMG_1234.CR3 -> IMG_1234.CR3.cr3p
   cr3pack unpack  <files or folders> [-o OUTDIR]   rebuild the original CR3 files
   cr3pack verify  <files or folders>               full test restore, writes nothing
-  cr3pack dng     <files or folders> [-o OUTDIR]   LOSSY: small DNG that opens in RapidRAW 1.7.2+
+  cr3pack dng     <files or folders> [-o OUTDIR]   small LOSSY DNG that opens in RapidRAW 1.7.2+
 
   -o DIR   write results there, keeping subfolders (default: next to the source)
   -j N     threads to use (default: all cores)
   -v       show details
+  --exact    (dng only) keep every raw value unchanged: larger, but still opens directly
   --smaller  (dng only) round by a full noise unit instead of half: smaller, 4% more noise
 
 Folders are searched recursively. Existing results are skipped, so an interrupted
@@ -100,6 +102,7 @@ fn main() {
             Some("-j") => threads = a.next().and_then(|s| s.to_str()?.parse().ok()).filter(|&n| n > 0).unwrap_or_else(|| { eprintln!("-j needs a number"); exit(2) }),
             Some("-v") => verbose = true,
             Some("--smaller") if cmd == "dng" => step = 1.0,
+            Some("--exact") if cmd == "dng" => step = 0.0,
             Some(s) if s.starts_with('-') && !Path::new(s).exists() => { eprintln!("unknown option {s}\n\n{HELP}"); exit(2) }
             _ => inputs.push(PathBuf::from(x)),
         }

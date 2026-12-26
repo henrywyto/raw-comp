@@ -181,7 +181,7 @@ pub fn convert(d: &[u8], step: f64) -> Res<(Vec<u8>, Report)> {
     let n = measure(px, w, h, black, white as f64, &dark, act);
     let mut hist = vec![0u64; *px.iter().max().unwrap_or(&0) as usize + 1];
     for &v in px { hist[v as usize] += 1; }
-    let t = table(&hist, &n, step, white);
+    let t = if step > 0.0 { table(&hist, &n, step, white) } else { (0..hist.len()).map(|v| v as u16).collect() };
     // error actually added, relative to the noise already in the picture
     let (mut e2, mut c) = (0.0, 0.0);
     for (i, &k) in hist.iter().enumerate() {
@@ -192,7 +192,8 @@ pub fn convert(d: &[u8], step: f64) -> Res<(Vec<u8>, Report)> {
     let mut used = vec![false; hist.len()];
     let q: Vec<u16> = px.iter().map(|&v| { used[t[v as usize] as usize] = true; t[v as usize] }).collect();
     let rep = Report { levels: used.iter().filter(|u| **u).count(), noise: (1.0 + e2 / c).sqrt() - 1.0, iso_gain: n.gain, read: n.read_var.sqrt() };
-    raw.data = RawImageData::Integer(q.clone());
+    raw.data = RawImageData::Integer(q);
+    let q = trim(&mut raw)?;
     let mk = dec.ifd(&src, &par, WellKnownIFD::Makernote).ok().flatten();
     if let Some(b) = baseline(mk.as_deref()) {
         raw.baseline_exposure = Some(SRational::new((b * 100.0).round() as i32, 100));
@@ -208,10 +209,12 @@ pub fn convert(d: &[u8], step: f64) -> Res<(Vec<u8>, Report)> {
     // the camera's own 1620 px preview
     let prev = regions(d).into_iter().filter(|r| matches!(r.kind, Kind::Jpeg)).min_by_key(|r| r.len).map(|r| &d[r.off..r.off + r.len]);
     if let Some((p, (pw, ph))) = prev.and_then(|p| Some((p, jpeg_size(p)?))) {
+        let img = image::load_from_memory_with_format(p, image::ImageFormat::Jpeg).ok();
+        let small = if step > 0.0 { img.as_ref().and_then(lighter).filter(|s| s.len() < p.len()) } else { None };
         let mut f = dng.subframe(1);
-        f.preview_jpeg(p, pw, ph).map_err(&we)?;
+        f.preview_jpeg(small.as_deref().unwrap_or(p), pw, ph).map_err(&we)?;
         f.finalize().map_err(&we)?;
-        if let Ok(i) = image::load_from_memory_with_format(p, image::ImageFormat::Jpeg) { dng.thumbnail(&i, None).map_err(&we)?; }
+        if let Some(i) = img { dng.thumbnail(&i, None).map_err(&we)?; }
     }
     dng.load_base_tags(&raw).map_err(&we)?;
     dng.load_metadata(&meta).map_err(&we)?;
@@ -225,6 +228,37 @@ pub fn convert(d: &[u8], step: f64) -> Res<(Vec<u8>, Report)> {
     Ok((out, rep))
 }
 
+/// Drops the masked border around the picture; its black level is stored as a number.
+fn trim(raw: &mut RawImage) -> Res<Vec<u16>> {
+    let px = ints(raw)?;
+    let Some(a) = raw.active_area else { return Ok(px.clone()) };
+    // stay on the same colour of the mosaic
+    let whole = a.p.x + a.d.w <= raw.width && a.p.y + a.d.h <= raw.height;
+    if !whole || a.p.x % 2 + a.p.y % 2 + a.d.w % 2 + a.d.h % 2 != 0 { return Ok(px.clone()); }
+    let Some(mut c) = raw.crop_area else { return Ok(px.clone()) };
+    if c.p.x < a.p.x || c.p.y < a.p.y || c.p.x + c.d.w > a.p.x + a.d.w || c.p.y + c.d.h > a.p.y + a.d.h { return Ok(px.clone()); }
+    let q: Vec<u16> = (a.p.y..a.p.y + a.d.h).flat_map(|y| px[y * raw.width + a.p.x..][..a.d.w].iter().copied()).collect();
+    c.p.x -= a.p.x;
+    c.p.y -= a.p.y;
+    let mut full = a;
+    full.p.x = 0;
+    full.p.y = 0;
+    raw.crop_area = Some(c);
+    raw.active_area = Some(full);
+    raw.blackareas.clear();
+    raw.width = a.d.w;
+    raw.height = a.d.h;
+    raw.data = RawImageData::Integer(q.clone());
+    Ok(q)
+}
+
+/// Same size preview at a lower JPEG quality
+fn lighter(i: &image::DynamicImage) -> Option<Vec<u8>> {
+    let mut o = vec![];
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut o, 80).encode_image(&i.to_rgb8()).ok()?;
+    Some(o)
+}
+
 /// Read the finished DNG back and compare everything an editor relies on.
 fn check(out: &[u8], raw: &RawImage, q: &[u16]) -> Res<()> {
     let src = RawSource::new_from_slice(out);
@@ -232,7 +266,8 @@ fn check(out: &[u8], raw: &RawImage, q: &[u16]) -> Res<()> {
     let r = dec.raw_image(&src, &RawDecodeParams::default(), false).map_err(err("self-check"))?;
     let wb = |r: &RawImage| [r.wb_coeffs[0] / r.wb_coeffs[1], r.wb_coeffs[2] / r.wb_coeffs[1]];
     let close = wb(&r).iter().zip(wb(raw)).all(|(a, b)| (a - b).abs() < 1e-3 * b.abs());
-    let same = ints(&r)? == q && (r.width, r.height) == (raw.width, raw.height) && r.crop_area == raw.crop_area
+    let same = ints(&r)? == q && (r.width, r.height) == (raw.width, raw.height) && r.crop_area == raw.crop_area && r.active_area.is_none_or(|a| (a.p.x, a.p.y, a.d.w, a.d.h) == (0, 0, r.width, r.height) || r.active_area == raw.active_area)
+        && r.camera.cfa == raw.camera.cfa
         && r.whitelevel.0 == raw.whitelevel.0 && r.orientation.unwrap_or(rawler::Orientation::Normal) == raw.orientation.unwrap_or(rawler::Orientation::Normal);
     if !same || !close { return Err("self-check failed, nothing written".into()); }
     Ok(())

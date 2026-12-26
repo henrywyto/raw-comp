@@ -4,7 +4,7 @@
 //! neighbours, then coded with a mixture of Gaussians whose widths follow local activity
 //! and brightness (sensor noise). Only + - * / sqrt on IEEE floats are used and Rust never
 //! fuses or reorders them, so encoder and decoder agree across machines.
-use crate::coder::*;
+use crate::{coder::*, lattice};
 
 const ZR: i64 = 9; // table covers +-ZR sigma
 const ZB: u32 = 8; // 256 table steps per sigma
@@ -202,7 +202,7 @@ fn qlog(v: f32) -> usize {
 
 /// Codes one strip: `planes` in coding order, each w*h, values within [lo, hi].
 #[inline(always)]
-fn strip<C: Coder>(c: &mut C, g: &Gauss, planes: &mut [&mut [i32]], side: Option<&[&[u8]]>, w: usize, h: usize, lo: i32, hi: i32) {
+fn strip<C: Coder>(c: &mut C, g: &Gauss, planes: &mut [&mut [i32]], side: Option<&[&[u8]]>, lat: &mut [lattice::Plan], w: usize, h: usize, lo: i32, hi: i32) {
     let np = planes.len();
     let mut px: Vec<Rows> = (0..np).map(|_| Rows::new(w)).collect();
     let mut er: Vec<Rows> = (0..np).map(|_| Rows::new(w)).collect();
@@ -212,6 +212,7 @@ fn strip<C: Coder>(c: &mut C, g: &Gauss, planes: &mut [&mut [i32]], side: Option
     let mut o2: Vec<Vec<Ols>> = nf.iter().map(|&n| (0..nb).map(|_| Ols::new(n, L2, 12)).collect()).collect();
     let mut var = vec![[[0.0f32; 2]; ACT * LUM]; np];
     let mut wts = vec![[[1.0 / K as f32; K]; ACT]; np];
+    let mut flat = vec![[32768u32; 2]; np];
     let lum_scale = LUM as f32 / ((hi - lo + 1) as f32).sqrt();
     let span = (hi - lo + 1) as u32;
     let mass = (T - span) as u64;
@@ -236,6 +237,23 @@ fn strip<C: Coder>(c: &mut C, g: &Gauss, planes: &mut [&mut [i32]], side: Option
                 let v = &cur.v;
                 let (vw, vww, vn, vnw, vne, vnn) = (v[cr - 1], v[cr - 2], v[nr], v[nr - 1], v[nr + 1], v[nnr]);
                 let base = (vw + vn) * 0.5 + (vne - vnw) * 0.25;
+                // version 2 streams: flat (usually clipped) areas cost one cheap yes/no
+                if !lat.is_empty() && y > 0 && x > 1 && vw == vn && vw == vnw && vw == vne && vw == vww {
+                    let same = done.iter().all(|r| r.v[cr] == r.v[cr - 1]) as usize;
+                    let f = &mut flat[p][same];
+                    let pr = *f << (TB - 16);
+                    let no = c.code((row[x] != vw as i32) as i32, 0, 1, 0, 1, |i| if i > 0 { T } else { pr });
+                    if no == 0 {
+                        *f += (65536 - *f) >> 7;
+                        *f = (*f).min(65500);
+                        row[x] = vw as i32;
+                        cur.v[cr] = vw;
+                        er[p].v[cr] = 0.0;
+                        continue;
+                    }
+                    *f -= *f >> 7;
+                    *f = (*f).max(32);
+                }
                 let mut f = [0.0f32; N];
                 f[0] = vw - base;
                 f[1] = vn - base;
@@ -294,21 +312,77 @@ fn strip<C: Coder>(c: &mut C, g: &Gauss, planes: &mut [&mut [i32]], side: Option
                 }
                 wi[0] = 65536u64.saturating_sub(sum);
                 let tot = sum + wi[0];
-                let cdf = |x: i32| -> u32 {
-                    if x >= hi {
-                        return T;
-                    }
-                    let t = x as f32 + 0.5;
+                let mix = |t: f32| -> u64 {
                     let mut s = 0u64;
                     for k in 0..K {
                         s += wi[k] * g.at((t - mu[k]) * iz[k]) as u64;
                     }
                     // s <= tot << 30
-                    let s = if tot == 65536 { s >> 16 } else { s / tot };
-                    ((s * mass) >> 30) as u32 + (x - lo + 1) as u32
+                    if tot == 65536 { s >> 16 } else { s / tot }
                 };
-                let guess = m3 as i32;
-                let val = c.code(row[x], guess, (sd * 0.7) as i32 + 1, lo, hi, cdf);
+                let val = if let Some(lattice::Plan::Steps(lt)) = lat.get_mut(p) {
+                    let col = lt.cols[x];
+                    let bs = lt.base as f32;
+                    let top = hi as f32 - 0.5;
+                    // step numbers; the last one means "exactly hi" (clipped)
+                    let n0 = col.index((lo - lt.base) as f32) - 1;
+                    let n1 = col.index(top - bs) + 1;
+                    let mass = (T - (n1 - n0 + 1) as u32) as u64;
+                    let cdf = |n: i32| -> u32 {
+                        if n >= n1 {
+                            return T;
+                        }
+                        let t = (col.center(n) + col.g * 0.5 + bs).min(top);
+                        ((mix(t) * mass) >> 30) as u32 + (n - n0 + 1) as u32
+                    };
+                    let v = row[x];
+                    let n = if v == hi { n1 } else { col.index((v - lt.base) as f32) };
+                    let n = c.code(n, col.index(m3 - bs), (sd / col.g) as i32 + 1, n0, n1, cdf);
+                    if n == n1 {
+                        hi
+                    } else {
+                        let (ci, fb) = lattice::Plane::split(col.center(n));
+                        let half = lt.half;
+                        let near = n > -9 && n < 18;
+                        let (sa, sb) = lattice::Plane::slots(n, fb);
+                        let (cn, nn) = (&mut lt.cnt[sa], &mut lt.near[sb]);
+                        let len = (2 * half + 1) as usize;
+                        let mut cum = [0u32; lattice::RMAX];
+                        let mut acc = 0;
+                        for i in 0..len {
+                            acc += cn[i] + nn[i] * 4;
+                            cum[i] = acc;
+                        }
+                        let r = c.code(v - lt.base - ci + half, half, 1, 0, len as i32 - 1, |i| {
+                            if i as usize >= len - 1 { T } else { (cum[i as usize] as u64 * (T - 64) as u64 / acc as u64) as u32 + i as u32 + 1 }
+                        });
+                        cn[r as usize] += 32;
+                        if cn[r as usize] > 1 << 16 {
+                            for e in cn.iter_mut() {
+                                *e = (*e >> 1) + 1;
+                            }
+                        }
+                        if near {
+                            nn[r as usize] += 32;
+                            if nn[r as usize] > 1 << 16 {
+                                for e in nn.iter_mut() {
+                                    *e >>= 1;
+                                }
+                            }
+                        }
+                        let v = ci + r - half;
+                        lt.cols[x].track(n, v as f32);
+                        v + lt.base
+                    }
+                } else {
+                    let cdf = |x: i32| -> u32 {
+                        if x >= hi {
+                            return T;
+                        }
+                        ((mix(x as f32 + 0.5) * mass) >> 30) as u32 + (x - lo + 1) as u32
+                    };
+                    c.code(row[x], m3 as i32, (sd * 0.7) as i32 + 1, lo, hi, cdf)
+                };
                 row[x] = val;
                 let t = val as f32;
                 // mixture weights
@@ -365,19 +439,19 @@ fn strip<C: Coder>(c: &mut C, g: &Gauss, planes: &mut [&mut [i32]], side: Option
     }
 }
 
-pub fn run<C: Coder>(c: &mut C, g: &Gauss, planes: &mut [&mut [i32]], side: Option<&[&[u8]]>, w: usize, h: usize, lo: i32, hi: i32) {
+pub fn run<C: Coder>(c: &mut C, g: &Gauss, planes: &mut [&mut [i32]], side: Option<&[&[u8]]>, lat: &mut [lattice::Plan], w: usize, h: usize, lo: i32, hi: i32) {
     #[cfg(target_arch = "x86_64")]
     {
         // Same source, wider registers: results are identical because lanes are explicit.
         #[target_feature(enable = "avx2")]
-        unsafe fn avx<C: Coder>(c: &mut C, g: &Gauss, p: &mut [&mut [i32]], s: Option<&[&[u8]]>, w: usize, h: usize, lo: i32, hi: i32) {
-            strip(c, g, p, s, w, h, lo, hi)
+        unsafe fn avx<C: Coder>(c: &mut C, g: &Gauss, p: &mut [&mut [i32]], s: Option<&[&[u8]]>, l: &mut [lattice::Plan], w: usize, h: usize, lo: i32, hi: i32) {
+            strip(c, g, p, s, l, w, h, lo, hi)
         }
         if std::is_x86_feature_detected!("avx2") && std::env::var_os("CR3PACK_NO_AVX2").is_none() {
-            return unsafe { avx(c, g, planes, side, w, h, lo, hi) };
+            return unsafe { avx(c, g, planes, side, lat, w, h, lo, hi) };
         }
     }
-    strip(c, g, planes, side, w, h, lo, hi)
+    strip(c, g, planes, side, lat, w, h, lo, hi)
 }
 
 /// Context map for a detail band taken from the next coarser band of the same orientation.

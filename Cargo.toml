@@ -1,6 +1,6 @@
 [package]
 name = "cr3pack"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 license = "AGPL-3.0-only"
 description = "Archival recompressor for Canon CR3 raw files with byte-exact restore"

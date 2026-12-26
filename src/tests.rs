@@ -1,6 +1,6 @@
 //! Tests that need no photos. The fixed checksums make every platform prove that it
 //! produces the same bytes, which archives rely on when moved between machines.
-use crate::{coder::*, crx, kernel, model, small};
+use crate::{coder::*, crx, kernel, lattice::{self, Plan}, model, small};
 use sha2::{Digest, Sha256};
 
 /// Small deterministic generator, integers only.
@@ -55,10 +55,10 @@ fn pixel_model_round_trip_and_fixed_output() {
     let src: Vec<Vec<i32>> = (0..4).map(|i| scene(w, h, 2 + i, &mut r)).collect();
     let mut a = src.clone();
     let mut e = Enc::new();
-    model::run(&mut e, &g, &mut a.iter_mut().map(|v| &mut v[..]).collect::<Vec<_>>(), None, w, h, -8192, 8191);
+    model::run(&mut e, &g, &mut a.iter_mut().map(|v| &mut v[..]).collect::<Vec<_>>(), None, &mut [], w, h, -8192, 8191);
     let out = e.finish();
     let mut b = vec![vec![0; w * h]; 4];
-    model::run(&mut Dec::new(&out), &g, &mut b.iter_mut().map(|v| &mut v[..]).collect::<Vec<_>>(), None, w, h, -8192, 8191);
+    model::run(&mut Dec::new(&out), &g, &mut b.iter_mut().map(|v| &mut v[..]).collect::<Vec<_>>(), None, &mut [], w, h, -8192, 8191);
     assert!(b == src);
     assert_eq!(hex(&out), "6b458d473da5d527");
 }
@@ -86,4 +86,52 @@ fn filter_weights_sum_to_one() {
     for k in kernel::KERNEL.iter().flatten().flatten() {
         assert_eq!(k.iter().sum::<i32>(), 864);
     }
+}
+
+/// Coarse steps with a gain per column, plus a clipped area, as the R10 records them.
+fn stepped(w: usize, h: usize, r: &mut Rng) -> (Vec<i32>, lattice::Table) {
+    // table units: gain 1/8192, offset 1/8
+    let t: lattice::Table = (0..w).map(|_| (63200 + (r.next() % 260) as i32, 24 + (r.next() % 8) as i32)).collect();
+    let mut v = vec![0; w * h];
+    for y in 0..h {
+        for x in 0..w {
+            let n = 20 + (x as i32 + y as i32) / 3 + r.noise(4);
+            let c = -6144 + (t[x].1 * 1024 + t[x].0 * n + 4096) / 8192 + (r.next() % 5 == 0) as i32;
+            v[y * w + x] = if y > h * 3 / 4 { 8191 } else { c };
+        }
+    }
+    (v, t)
+}
+
+#[test]
+fn column_steps_round_trip_and_fixed_output() {
+    let g = model::Gauss::new();
+    let (w, h) = (240, 160);
+    let mut r = Rng(11);
+    let made: Vec<_> = (0..4).map(|_| stepped(w, h, &mut r)).collect();
+    let src: Vec<Vec<i32>> = made.iter().map(|m| m.0.clone()).collect();
+    let mut tabs: Vec<_> = made.iter().map(|m| vec![Some((-6144, m.1.clone())), None, Some((-6144, m.1.clone()))]).collect();
+    let want = tabs.clone();
+    let mut e = Enc::new();
+    tabs.iter_mut().for_each(|t| lattice::tables(&mut e, w, t));
+    let head = e.finish();
+    let mut back = vec![vec![None; 3]; 4];
+    let mut d = Dec::new(&head);
+    back.iter_mut().for_each(|t| lattice::tables(&mut d, w, t));
+    assert!(back == want && tabs == want);
+    let run = |plain: bool| {
+        let mut plans: Vec<Plan> = made.iter().map(|m| if plain { Plan::Plain } else { Plan::Steps(lattice::Plane::new(-6144, &m.1)) }).collect();
+        let mut a = src.clone();
+        let mut e = Enc::new();
+        model::run(&mut e, &g, &mut a.iter_mut().map(|v| &mut v[..]).collect::<Vec<_>>(), None, &mut plans, w, h, -8192, 8191);
+        let out = e.finish();
+        let mut plans: Vec<Plan> = made.iter().map(|m| if plain { Plan::Plain } else { Plan::Steps(lattice::Plane::new(-6144, &m.1)) }).collect();
+        let mut b = vec![vec![0; w * h]; 4];
+        model::run(&mut Dec::new(&out), &g, &mut b.iter_mut().map(|v| &mut v[..]).collect::<Vec<_>>(), None, &mut plans, w, h, -8192, 8191);
+        assert!(b == src);
+        out
+    };
+    let (with, without) = (run(false), run(true));
+    assert!(with.len() * 10 < without.len() * 8, "{} against {}", with.len(), without.len());
+    assert_eq!(hex(&with) + &hex(&without) + &hex(&head), "213b9b81fff0fef43fc0a3e5d5f5b8ef742cd3e34f48a4f8");
 }

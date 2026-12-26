@@ -4,7 +4,7 @@ Shrinks Canon CR3 raw files in two ways. Tuned for the EOS R10; other CR3 camera
 
 | | `pack` (lossless) | `dng` (lossy) |
 |---|---|---|
-| Saved on R10 test photos | 13% | 66%, or 75% with `--smaller` |
+| Saved on eight R10 test photos | 12-27%, average 17% | 54-74%, average 63%, or 73% with `--smaller` |
 | Quality | identical, byte for byte | about 1% more noise (4% with `--smaller`) |
 | Opens in RapidRAW | no, unpack first | yes, version 1.7.2 or later |
 | Can the CR3 be rebuilt? | yes | no |
@@ -17,7 +17,8 @@ Shrinks Canon CR3 raw files in two ways. Tuned for the EOS R10; other CR3 camera
 - It measures the sensor noise in each photo and rounds raw values by half of it. Resolution,
   the colour mosaic, white balance, lens and shooting data are kept, so you edit it as a raw.
 - Edits saved by RapidRAW next to the CR3 (`.rrdata` files) are copied for the DNG.
-- Dropped: the full-size camera JPEG, the hidden second raw and Canon's private maker notes.
+- `--exact` keeps every raw value unchanged and still opens directly. It saved 20% on average.
+- Dropped: the masked sensor border, the full-size camera JPEG, the hidden second raw and Canon's private maker notes.
 - If the camera used Auto Lighting Optimizer or Highlight Tone Priority, the DNG carries a
   brightness value that matches RapidRAW's default settings. If you changed RapidRAW's baseline
   exposure, such photos can open slightly brighter or darker than the CR3 did.
@@ -60,19 +61,23 @@ Privacy & Security. Try one photo first and compare the restored file with the o
 - Keep a copy of the program and this source code with your archives. You need them to unpack.
 - Edits stored in `.xmp` sidecar files are not touched. Copy those separately.
 
-## Lossless results on three public R10 samples
+## Results on eight R10 photos
 
-| File | CR3 | cr3pack | Saved |
-|---|---|---|---|
-| IMG_4276 | 31.0 MB | 26.9 MB | 13.3% |
-| IMG_4279 | 41.5 MB | 36.6 MB | 11.7% |
-| IMG_4361 | 30.2 MB | 25.8 MB | 14.6% |
-| Total | 102.6 MB | 89.3 MB | 13.0% |
+| Photo | CR3 | `pack` | `dng --exact` | `dng` | `dng --smaller` |
+|---|---|---|---|---|---|
+| ISO 640 | 33.8 MB | 24.7 MB (27%) | 25.7 MB (24%) | 12.5 MB (63%) | 9.5 MB (72%) |
+| ISO 400 | 30.4 MB | 23.7 MB (22%) | 23.5 MB (23%) | 12.4 MB (59%) | 9.3 MB (69%) |
+| ISO 500 | 23.3 MB | 19.8 MB (15%) | 19.1 MB (18%) | 10.7 MB (54%) | 7.7 MB (67%) |
+| ISO 4000 | 23.9 MB | 20.7 MB (14%) | 18.6 MB (22%) | 7.1 MB (71%) | 5.3 MB (78%) |
+| ISO 250 | 28.8 MB | 24.6 MB (15%) | 22.9 MB (21%) | 12.5 MB (57%) | 9.4 MB (67%) |
+| ISO 1600 | 31.0 MB | 26.9 MB (13%) | 25.7 MB (17%) | 10.1 MB (67%) | 7.3 MB (77%) |
+| ISO 32000 | 41.5 MB | 36.6 MB (12%) | 33.3 MB (20%) | 10.9 MB (74%) | 8.0 MB (81%) |
+| ISO 200 | 30.2 MB | 25.8 MB (15%) | 24.9 MB (17%) | 12.6 MB (58%) | 9.5 MB (68%) |
+| **Saved overall** | | **17%** | **20%** | **63%** | **73%** |
 
-For comparison, `xz` and `zstd -19` save 0.8% on the same files.
+For comparison, `xz` and `zstd -19` save 0.8% on the three public samples (the last three rows).
 
-Packing took about 20 s per photo and unpacking about 11 s, on two cloud processor cores.
-It used up to about 375 MB of memory in testing.
+Packing takes about 20 s per photo and unpacking about 11 s, on two cloud processor cores.
 
 ## How the lossless mode works
 
@@ -81,13 +86,17 @@ It used up to about 375 MB of memory in testing.
 2. Each pixel is predicted from its neighbours in all four colour planes by least squares that
    keeps adapting to the image. What is left is coded with a range coder whose noise model
    follows local detail and brightness.
-3. The R10 also stores a small second raw. It is a scaled copy of the main one, so only tiny
+3. At some ISO settings (400 and 640 in the test photos) the R10 records coarser steps than
+   14 bits, then multiplies every sensor column by its own gain. The tool measures those gains,
+   follows them down the frame and stores the step number instead of the full value. This alone
+   made ISO 640 raw data 16% smaller. Clipped areas cost one cheap yes/no per pixel.
+4. The R10 also stores a small second raw. It is a scaled copy of the main one, so only tiny
    corrections to Canon's scaling filter are kept: about 0.15 MB instead of 1.5 to 2 MB.
-4. The embedded JPEGs are repacked losslessly with Lepton, the metadata with Brotli.
+5. The embedded JPEGs are repacked losslessly with Lepton, the metadata with Brotli.
 
 C-RAW files are supported: their wavelet coefficients are recoded in the same way.
 
-The archive layout is described at the top of `src/archive.rs`.
+Archives made by version 0.2 can still be unpacked. The archive layout is described at the top of `src/archive.rs`.
 
 ## Build from source
 
@@ -98,8 +107,8 @@ Install the current stable Rust, then run `cargo build --release`. `cargo test -
 1. Change `version` in `Cargo.toml`, run `cargo build` to update `Cargo.lock`, and commit both.
 2. Tag that commit and push the tag:
 
-       git tag v0.2.0
-       git push origin v0.2.0
+       git tag v0.3.0
+       git push origin v0.3.0
 
 The workflow in `.github/workflows/release.yml` tests and builds every platform, then publishes
 the downloads with checksums. It stops if the tag and `Cargo.toml` disagree.
