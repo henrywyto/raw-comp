@@ -119,16 +119,13 @@ Install the current stable Rust, then run `cargo build --release`. Add `--featur
 
 ## Making a release
 
-1. Change `version` in `Cargo.toml`, run `cargo build` to update `Cargo.lock`, and commit both.
-2. Tag that commit and push the tag:
+1. Change `version` in `Cargo.toml` and run `cargo build` to update `Cargo.lock`.
+2. Describe what's new in `RELEASE_NOTES.md`.
+3. Push both to `main`.
 
-       git tag v0.4.0
-       git push origin v0.4.0
-
-Or use the GitHub website: Releases, Draft a new release, type the new tag, choose `main`, Publish.
-
-The workflow in `.github/workflows/release.yml` tests and builds every platform, then publishes
-the downloads with checksums. It stops if the tag and `Cargo.toml` disagree.
+The workflow in `.github/workflows/release.yml` tests and builds every platform. If they all pass and
+that version has no tag yet, it creates the tag and publishes the downloads with checksums.
+Other pushes are only tested.
 
 ## Credits and licence
 

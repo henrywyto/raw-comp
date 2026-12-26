@@ -1,7 +1,9 @@
 name: Build and release
 
 # Every push to any branch, and every pull request, is built and tested on all platforms.
-# Pushing a version tag such as v0.2.0 also publishes a GitHub release.
+# A release is published when main holds a version (in Cargo.toml) that has no tag yet, once every
+# platform has passed. GitHub creates the tag. Pushing a tag such as v0.2.0 by hand works too.
+# What's new comes from RELEASE_NOTES.md.
 on:
   push:
     branches: ["**"]
@@ -14,7 +16,7 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') && github.ref != 'refs/heads/main' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -23,16 +25,31 @@ jobs:
   version:
     name: Check version
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.decide.outputs.tag }}
+      publish: ${{ steps.decide.outputs.publish }}
     steps:
       - uses: actions/checkout@v7
-      - name: Tag must match Cargo.toml
-        if: startsWith(github.ref, 'refs/tags/')
+      - name: Is this a new version?
+        id: decide
         run: |
           version=$(cargo metadata --no-deps --locked --format-version 1 | jq -r '.packages[] | select(.name == "cr3pack") | .version')
-          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match version $version in Cargo.toml"
-            exit 1
+          test -n "$version"
+          tag="v$version"
+          publish=no
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            if [ "$GITHUB_REF_NAME" != "$tag" ]; then
+              echo "::error::Tag $GITHUB_REF_NAME does not match version $version in Cargo.toml"
+              exit 1
+            fi
+            publish=yes
+          elif [ "$GITHUB_REF" = refs/heads/main ] && [ "$GITHUB_EVENT_NAME" != pull_request ]; then
+            found=$(git ls-remote --tags origin "refs/tags/$tag")
+            if [ -z "$found" ]; then publish=yes; fi
           fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+          echo "::notice::$tag, publish: $publish"
 
   build:
     name: ${{ matrix.name }}
@@ -113,12 +130,14 @@ jobs:
 
   release:
     name: Publish release
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
-    needs: build
+    if: needs.version.outputs.publish == 'yes'
+    needs: [version, build]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
+
       - uses: actions/download-artifact@v8
         with:
           path: dist
@@ -132,10 +151,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.version.outputs.tag }}
         run: |
           # A release drafted on the GitHub website already exists; add the files to it.
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
           else
-            gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --generate-notes --title "cr3pack $GITHUB_REF_NAME"
+            gh release create "$TAG" dist/* --target "$GITHUB_SHA" --notes-file RELEASE_NOTES.md --title "cr3pack $TAG"
           fi
