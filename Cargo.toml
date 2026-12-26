@@ -15,7 +15,7 @@ path = "src/main.rs"
 
 [[bin]]
 name = "cr3pack-app"
-path = "src/bin/app.rs"
+path = "src/app/main.rs"
 required-features = ["app"]
 
 [dependencies]

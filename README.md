@@ -11,12 +11,12 @@ Shrinks Canon CR3 raw files in two ways. Tuned for the EOS R10; other CR3 camera
 
 ## The app
 
-Start `cr3pack-app` (on a Mac, `cr3pack.app`), drop in a folder and press the yellow button.
+Start `cr3pack-app` (on a Mac, `cr3pack.app`), drop in a folder and press the green button.
 
 - Click photos to leave them out. Hold Shift to change a whole run of them.
-- The bar under each photo is its original size. The yellow part is what is left.
-- **Restore** unpacks or checks archives made with the CR3 archive format.
-- **Copy as a command** gives you the same job for the command line.
+- Each photo shows its size before and after.
+- **Restore** unpacks or checks archives made with the Archive format.
+- The **...** menu has the light, dark and Liquid Glass looks. **Copy as a command** there gives you the same job for the command line.
 - Your originals are never changed or deleted.
 
 The app and the command line run the same code and write identical files. A NAS without a
@@ -136,5 +136,6 @@ AGPL-3.0, because the JPEG XL encoder (`jxl-encoder` by Imazen, based on libjxl)
 DNG reading and writing: `rawler` from dnglab (LGPL-2.1), the library RapidRAW uses. The copy in
 `vendor/rawler` has small changes, marked "CHANGED for cr3pack". The CRX coding in `src/crx.rs`
 follows LibRaw's decoder by Alexey Danilchenko (LGPL-2.1) and Laurent Clévy's CR3 format notes.
-The app uses egui (MIT or Apache-2.0) and the Barlow typeface (OFL).
+The app uses egui (MIT or Apache-2.0) and the Barlow typeface (OFL). Its Liquid Glass look follows the lens maths of
+[AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass) by Kyant (Apache-2.0).
 Test photos: raw.pixls.us and public GitHub repositories.
