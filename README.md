@@ -11,7 +11,7 @@ Shrinks Canon CR3 raw files in two ways. Tuned for the EOS R10; other CR3 camera
 
 ## The app
 
-Start `cr3pack-app` (on a Mac, `cr3pack.app`), drop in a folder and press the green button.
+Open cr3pack, drop in a folder and press the green button.
 
 - Click photos to leave them out. Hold Shift to change a whole run of them.
 - Each photo shows its size before and after.
@@ -43,19 +43,27 @@ screen only needs `cr3pack`.
 
 ## Download
 
-Get the file for your machine from the [releases page](https://github.com/henrywyto/raw-comp/releases)
-and unpack it.
+From the [releases page](https://github.com/henrywyto/raw-comp/releases/latest):
 
 | Machine | File |
 |---|---|
-| Windows PC | `cr3pack-windows-x86_64.zip` |
-| Mac, M1 or newer | `cr3pack-mac-apple-silicon.tar.gz` |
-| Mac, Intel | `cr3pack-mac-intel.tar.gz` |
-| Linux, or Intel/AMD NAS | `cr3pack-linux-x86_64.tar.gz` |
-| ARM NAS (64-bit) | `cr3pack-linux-arm64.tar.gz` |
+| Windows 10 or later | `cr3pack-windows-x86_64-setup.exe` |
+| Mac, M1 or newer | `cr3pack-mac-apple-silicon.dmg` |
+| Mac, Intel | `cr3pack-mac-intel.dmg` |
+| Fedora | `cr3pack-fedora-x86_64.rpm` or `cr3pack-fedora-arm64.rpm` |
+| Other Linux, or a NAS | `cr3pack-linux-x86_64.tar.gz` or `cr3pack-linux-arm64.tar.gz` |
+| Windows, without installing | `cr3pack-windows-x86_64.zip` |
 
-Each download holds the app and the command line tool. The Mac builds are not signed by Apple, so macOS may ask you to allow the program in
-Privacy & Security. Try one photo first and compare the restored file with the original.
+- **Windows:** the installer needs no administrator password. The programs are not signed, so if
+  Windows shows a warning, choose **More info**, then **Run anyway**.
+- **Mac:** open the disk image and drag cr3pack to Applications. The first time, macOS blocks it because
+  it is not signed. Open **System Settings > Privacy & Security** and choose **Open Anyway**.
+- **Fedora:** `sudo dnf install ./cr3pack-fedora-x86_64.rpm`
+
+Every download holds the app and the command line tool. On a Mac the tool is
+`/Applications/cr3pack.app/Contents/MacOS/cr3pack`.
+
+Try one photo first and compare the restored file with the original.
 
 ## Lossless archive
 

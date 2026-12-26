@@ -1,19 +1,19 @@
-The first release: smaller Canon CR3 photos, with an app and a command line tool.
-Tested with photos from the EOS R10.
+Installers for Windows, Mac and Fedora. The conversions are the same as in 0.4.0.
 
-| Format | Typical saving | |
-|---|---|---|
-| Compact | 63% | A DNG that opens directly, with about 1% more noise |
-| Smaller | 73% | A DNG that opens directly, with about 4% more noise |
-| Exact | 20% | A DNG that opens directly, with every pixel value unchanged |
-| Archive | 17% | Restores the identical CR3, byte for byte |
+| Computer | File |
+|---|---|
+| Windows 10 or later | `cr3pack-windows-x86_64-setup.exe` |
+| Mac, M1 or newer | `cr3pack-mac-apple-silicon.dmg` |
+| Mac, Intel | `cr3pack-mac-intel.dmg` |
+| Fedora | `cr3pack-fedora-x86_64.rpm`, or `arm64` |
+| Other Linux, or a NAS | `cr3pack-linux-x86_64.tar.gz`, or `arm64` |
+| Windows, without installing | `cr3pack-windows-x86_64.zip` |
 
-- **App** (`cr3pack-app`): drop in a folder, choose a format and convert. Light, dark and Liquid Glass looks.
-- **Command line** (`cr3pack`): the same conversions, for a NAS or scripts.
-- Canon's camera and lens details are kept in the DNGs.
+- The programs are not signed. On Windows, choose **More info**, then **Run anyway**. On a Mac, open it once,
+  then go to **System Settings > Privacy & Security** and choose **Open Anyway**.
+- On Fedora: `sudo dnf install ./cr3pack-fedora-x86_64.rpm`
+- The app has an icon, and the Windows version no longer needs Microsoft's C++ runtime.
+- Each installer is now installed and opened on a test machine before release.
 
 **Before you delete any originals:** only Archive files can be turned back into a CR3. Try a few photos in your
 editor first.
-
-The programs are not signed, so Windows and macOS may warn you the first time you open them.
-The app has been run on Linux. On Windows and Mac it has only been built and has not been tried yet.
